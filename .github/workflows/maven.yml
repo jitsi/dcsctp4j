@@ -1,7 +1,7 @@
 # Builds the native libraries against a shallow WebRTC checkout and runs the tests,
 # on Linux (x86-64, arm64 and ppc64le libraries) and on macOS (x86-64 and arm64),
 # then packages all of them into one jar, uploaded as the dcsctp4j-jar artifact.
-# On pushes to main, that jar is released to Maven Central.
+# On pushes to main, that jar is released to jitsi-maven-repository.
 
 name: Build and test
 
@@ -23,6 +23,9 @@ env:
   JAVA_VERSION: 17
   MAVEN_ARGS: -B
   WEBRTC_SHALLOW: true
+  # Do not sync releases to Maven Central. To put a release there, run the
+  # central-sync workflow of jitsi-maven-repository by hand.
+  CENTRAL: 'false'
 
 jobs:
   natives:
@@ -132,7 +135,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Release to Maven Central
+    name: Release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: jar
     runs-on: ubuntu-24.04
@@ -153,9 +156,6 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
-          server-id: ossrh
-          server-username: SONATYPE_USER
-          server-password: SONATYPE_PW
 
       - name: Download native libraries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -185,15 +185,37 @@ jobs:
           echo "Releasing version ${VERSION:1}"
           mvn org.codehaus.mojo:versions-maven-plugin:2.23.0:set -DnewVersion=${VERSION:1} -DgenerateBackupPoms=false
 
-      - name: Release to Maven Central
+      - name: Build and sign the release into a staging folder
         env:
-          SONATYPE_USER: ${{ secrets.SONATYPE_USER_2 }}
-          SONATYPE_PW: ${{ secrets.SONATYPE_PW_2 }}
           GPG_KEY: ${{ secrets.GPG_KEY }}
           GPG_PW: ${{ secrets.GPG_PW }}
         run: |
           echo -e "$GPG_KEY" | gpg --batch --import
-          mvn --no-transfer-progress -Dgpg.passphrase="$GPG_PW" -Drelease=true -DskipTests deploy
+          mvn --no-transfer-progress -Dgpg.passphrase="$GPG_PW" -Drelease=true -DskipTests \
+            -DaltDeploymentRepository=staging::file://${{ runner.temp }}/staging deploy
+
+      # A sparse checkout of the action and its tools. A call by
+      # jitsi/jitsi-maven-repository/...@<sha> downloads the whole repository.
+      - name: Checkout the publish action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jitsi/jitsi-maven-repository
+          ref: 45c5c7cb1402fdd5847d55a7e5da9ec1c03e6928
+          path: jitsi-maven-repository
+          filter: blob:none
+          sparse-checkout: |
+            /tools/
+            /.github/actions/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Publish to jitsi-maven-repository
+        uses: ./jitsi-maven-repository/.github/actions/publish
+        with:
+          staging-dir: ${{ runner.temp }}/staging
+          central: ${{ env.CENTRAL }}
+          client-id: ${{ vars.JMR_PUBLISH_CLIENT_ID }}
+          private-key: ${{ secrets.JMR_PUBLISH_PRIVATE_KEY }}
 
       - name: Upload released jars
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
