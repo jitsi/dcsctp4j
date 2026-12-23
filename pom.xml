@@ -43,7 +43,7 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <jitsi.utils.version>1.0-162-gee542eb</jitsi.utils.version>
+        <jitsi.utils.version>1.0-163-g5babc2c</jitsi.utils.version>
     </properties>
 
     <profiles>
